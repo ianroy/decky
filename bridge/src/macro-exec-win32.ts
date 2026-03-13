@@ -122,6 +122,8 @@ public class DeckyWinAPI {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 }
 "@
 `;
@@ -182,10 +184,23 @@ $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
 function buildActivateScript(targetApp: TargetApp): string {
   const spec = TARGET_APP_SPECS[targetApp];
   return `
-$proc = Get-Process -Name '${psEscape(spec.processName)}' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($proc -and $proc.MainWindowHandle -ne [IntPtr]::Zero) {
-  [DeckyWinAPI]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
-  [DeckyWinAPI]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+$proc = Get-Process -Name '${psEscape(spec.processName)}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+if ($proc) {
+  $hwnd = $proc.MainWindowHandle
+  # Attach our thread to the target window's thread so SetForegroundWindow
+  # and keyboard input are accepted (Windows blocks background focus-steal).
+  $fgHwnd = [DeckyWinAPI]::GetForegroundWindow()
+  $fgTid = [uint32]0
+  [DeckyWinAPI]::GetWindowThreadProcessId($fgHwnd, [ref]$fgTid) | Out-Null
+  $ourTid = [DeckyWinAPI]::GetCurrentThreadId()
+  $targetTid = [uint32]0
+  [DeckyWinAPI]::GetWindowThreadProcessId($hwnd, [ref]$targetTid) | Out-Null
+  [DeckyWinAPI]::AttachThreadInput($ourTid, $fgTid, $true) | Out-Null
+  [DeckyWinAPI]::AttachThreadInput($ourTid, $targetTid, $true) | Out-Null
+  [DeckyWinAPI]::ShowWindow($hwnd, 9) | Out-Null
+  [DeckyWinAPI]::SetForegroundWindow($hwnd) | Out-Null
+  [DeckyWinAPI]::AttachThreadInput($ourTid, $targetTid, $false) | Out-Null
+  [DeckyWinAPI]::AttachThreadInput($ourTid, $fgTid, $false) | Out-Null
 }
 `;
 }
@@ -260,7 +275,7 @@ Start-Sleep -Milliseconds 100
 ${WIN_API_TYPE}
 Add-Type -AssemblyName System.Windows.Forms
 ${buildActivateScript(targetApp)}
-Start-Sleep -Milliseconds 300
+Start-Sleep -Milliseconds 400
 [System.Windows.Forms.SendKeys]::SendWait("^v")
 ${submitFragment}
 ${restoreFragment}
