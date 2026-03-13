@@ -51,15 +51,58 @@ if (inRepo) {
   require(path.join(SCRIPT_DIR, "hooks", "install.js"));
 
   console.log("[4/4] Linking Stream Deck plugin...");
+  const PLUGIN_NAME = "com.decky.controller.sdPlugin";
+  const pluginSrc = path.join(SCRIPT_DIR, "plugin", PLUGIN_NAME);
+
+  // Resolve the platform-specific Stream Deck plugins directory.
+  let pluginsDir;
+  if (process.platform === "win32") {
+    pluginsDir = path.join(process.env.APPDATA, "Elgato", "StreamDeck", "Plugins");
+  } else if (process.platform === "darwin") {
+    pluginsDir = path.join(require("node:os").homedir(), "Library", "Application Support", "com.elgato.StreamDeck", "Plugins");
+  } else {
+    // Linux — no official path; fall back to streamdeck CLI only.
+    pluginsDir = null;
+  }
+
+  // Try the streamdeck CLI first; fall back to a direct symlink.
   const sdkCheck = spawnSync("streamdeck", ["--version"], { shell: true });
   if (sdkCheck.status === 0) {
     run("streamdeck link com.decky.controller.sdPlugin", path.join(SCRIPT_DIR, "plugin"));
     console.log("  Restart the Stream Deck app to see Decky actions.");
+  } else if (pluginsDir) {
+    const pluginDest = path.join(pluginsDir, PLUGIN_NAME);
+    // Remove a previous symlink/junction so we can re-link cleanly.
+    // On Windows, junctions appear as directories, so lstat().isSymbolicLink()
+    // is false and unlinkSync() fails.  Use rmdirSync() for junctions.
+    if (fs.existsSync(pluginDest)) {
+      const stat = fs.lstatSync(pluginDest);
+      if (stat.isSymbolicLink()) {
+        fs.unlinkSync(pluginDest);
+      } else if (process.platform === "win32" && stat.isDirectory()) {
+        // Likely a junction from a previous install — rmdirSync removes the
+        // junction itself without deleting the target contents.
+        try {
+          fs.rmdirSync(pluginDest);
+        } catch {
+          console.log(`  ${pluginDest} already exists and could not be removed. Skipping.`);
+          console.log("  Remove it manually if you want to re-link.");
+        }
+      } else {
+        console.log(`  ${pluginDest} already exists (not a symlink). Skipping.`);
+        console.log("  Remove it manually if you want to re-link.");
+      }
+    }
+    if (!fs.existsSync(pluginDest)) {
+      fs.mkdirSync(pluginsDir, { recursive: true });
+      fs.symlinkSync(pluginSrc, pluginDest, "junction");
+      console.log(`  Linked ${PLUGIN_NAME} -> ${pluginDest}`);
+      console.log("  Restart the Stream Deck app to see Decky actions.");
+    }
   } else {
-    console.log("  'streamdeck' CLI not found. Install it with:");
-    console.log("    npm install -g @elgato/cli");
-    console.log("  Then run:");
-    console.log("    cd plugin && streamdeck link com.decky.controller.sdPlugin");
+    console.log("  Could not determine Stream Deck plugins directory.");
+    console.log("  Install @elgato/cli and re-run, or symlink manually:");
+    console.log(`    ln -s "${pluginSrc}" <StreamDeck-Plugins-Dir>/${PLUGIN_NAME}`);
   }
 
   console.log("");
