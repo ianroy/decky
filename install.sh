@@ -24,12 +24,38 @@ echo "[3/4] Installing hooks..."
 
 # 4. Link StreamDeck plugin
 echo "[4/4] Linking StreamDeck plugin..."
+PLUGIN_NAME="com.decky.controller.sdPlugin"
+PLUGIN_SRC="$ROOT/plugin/$PLUGIN_NAME"
+
 if command -v streamdeck &>/dev/null; then
-  (cd "$ROOT/plugin" && streamdeck link com.decky.controller.sdPlugin 2>/dev/null || true)
+  (cd "$ROOT/plugin" && streamdeck link "$PLUGIN_NAME" 2>/dev/null || true)
   echo "  done. Restart the Stream Deck app to see Decky actions."
 else
-  echo "  'streamdeck' CLI not found. Install it with: npm install -g @elgato/cli"
-  echo "  Then run: cd plugin && streamdeck link com.decky.controller.sdPlugin"
+  # Fall back to a direct symlink into the platform-specific plugins dir.
+  if [[ "$OSTYPE" == darwin* ]]; then
+    PLUGINS_DIR="$HOME/Library/Application Support/com.elgato.StreamDeck/Plugins"
+  else
+    PLUGINS_DIR=""  # Linux has no standard path; require CLI.
+  fi
+
+  if [[ -n "$PLUGINS_DIR" ]]; then
+    PLUGIN_DEST="$PLUGINS_DIR/$PLUGIN_NAME"
+    mkdir -p "$PLUGINS_DIR"
+    if [[ -L "$PLUGIN_DEST" ]]; then
+      rm "$PLUGIN_DEST"
+    fi
+    if [[ ! -e "$PLUGIN_DEST" ]]; then
+      ln -s "$PLUGIN_SRC" "$PLUGIN_DEST"
+      echo "  Linked $PLUGIN_NAME -> $PLUGIN_DEST"
+      echo "  Restart the Stream Deck app to see Decky actions."
+    else
+      echo "  $PLUGIN_DEST already exists (not a symlink). Skipping."
+      echo "  Remove it manually if you want to re-link."
+    fi
+  else
+    echo "  'streamdeck' CLI not found. Install it with: npm install -g @elgato/cli"
+    echo "  Then run: cd plugin && streamdeck link $PLUGIN_NAME"
+  fi
 fi
 
 echo ""
